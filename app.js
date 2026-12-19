@@ -10,15 +10,17 @@ async function copy(button, text) {
   setTimeout(() => { button.textContent = 'Copier'; }, 1500);
 }
 
-function shareItem(share, i) {
+function shareItem(share) {
+  const number = share.split('.')[2];
   const item = document.createElement('li');
   const code = document.createElement('code');
   const button = document.createElement('button');
+  item.dataset.number = number;
   code.textContent = share;
   code.tabIndex = 0;
   button.type = 'button';
   button.textContent = 'Copier';
-  button.setAttribute('aria-label', `Copier la part ${i + 1}`);
+  button.setAttribute('aria-label', `Copier la part ${number}`);
   button.onclick = () => copy(button, share);
   item.append(code, button);
   return item;

@@ -1,27 +1,11 @@
-// Partage de secret de Shamir. Le secret est chiffré en AES-256-GCM avec une clé
-// aléatoire à usage unique, et c'est cette clé qui est partagée sur GF(2^8).
+// Le secret est chiffré en AES-256-GCM avec une clé aléatoire à usage unique, et c'est cette clé
+// qui est partagée par la bibliothèque auditée de Privy. GCM détecte toute part fausse ou abîmée,
+// ce que la bibliothèque ne fait pas.
 // Une part : shamir1.<seuil>.<numéro>.<base64url(morceau de clé (32 octets) || texte chiffré)>
 
+const sss = typeof module === 'object' ? require('./vendor/shamir-secret-sharing.js') : shamirSecretSharing;
 const KEY_LEN = 32;
 const IV = new Uint8Array(12); // IV nul sans danger : chaque clé ne chiffre qu'un seul message
-
-// Multiplication dans GF(2^8) modulo x^8+x^4+x^3+x+1, sans branche ni table dépendant du secret
-function mul(a, b) {
-  let r = 0;
-  for (let i = 0; i < 8; i++) {
-    r ^= a & -(b & 1);
-    a = (a << 1) ^ (0x11b & -(a >> 7));
-    b >>= 1;
-  }
-  return r;
-}
-
-// a^254 = a^-1
-function inv(a) {
-  let r = 1;
-  for (let i = 0; i < 254; i++) r = mul(r, a);
-  return r;
-}
 
 function toBase64url(bytes) {
   return btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
@@ -43,18 +27,16 @@ async function split(secret, n, k) {
   padded.set(text);
   padded[text.length] = 0x80;
 
-  // coeffs[0] est la clé ; les autres lignes sont les coefficients aléatoires des polynômes
-  const coeffs = Array.from({ length: k }, () => crypto.getRandomValues(new Uint8Array(KEY_LEN)));
-  const key = await crypto.subtle.importKey('raw', coeffs[0], 'AES-GCM', false, ['encrypt']);
+  const rawKey = crypto.getRandomValues(new Uint8Array(KEY_LEN));
+  const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['encrypt']);
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: IV }, key, padded));
 
-  return Array.from({ length: n }, (_, i) => {
-    const x = i + 1;
+  // La bibliothèque place le numéro de la part (aléatoire, de 1 à 255) dans le dernier octet
+  return (await sss.split(rawKey, n, k)).map(keyShare => {
     const body = new Uint8Array(KEY_LEN + sealed.length);
-    for (let j = 0; j < KEY_LEN; j++)
-      body[j] = coeffs.reduceRight((y, c) => mul(y, x) ^ c[j], 0);
+    body.set(keyShare.subarray(0, KEY_LEN));
     body.set(sealed, KEY_LEN);
-    return `shamir1.${k}.${x}.${toBase64url(body)}`;
+    return `shamir1.${k}.${keyShare[KEY_LEN]}.${toBase64url(body)}`;
   });
 }
 
@@ -81,18 +63,7 @@ async function combine(text) {
   if (shares.length < k)
     throw new Error(`Il manque ${k - shares.length} part(s) : ${shares.length} fournie(s), ${k} nécessaires.`);
 
-  // Interpolation de Lagrange en x = 0
-  const rawKey = new Uint8Array(KEY_LEN);
-  for (const a of shares) {
-    let num = 1, den = 1;
-    for (const b of shares) if (b !== a) {
-      num = mul(num, b.x);
-      den = mul(den, a.x ^ b.x);
-    }
-    const weight = mul(num, inv(den));
-    for (let j = 0; j < KEY_LEN; j++) rawKey[j] ^= mul(a.y[j], weight);
-  }
-
+  const rawKey = await sss.combine(shares.map(s => Uint8Array.from([...s.y, s.x])));
   const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
   let padded;
   try {
@@ -104,4 +75,4 @@ async function combine(text) {
   return new TextDecoder('utf-8', { ignoreBOM: true }).decode(padded.subarray(0, padded.lastIndexOf(0x80)));
 }
 
-if (typeof module === 'object') module.exports = { mul, inv, split, combine };
+if (typeof module === 'object') module.exports = { split, combine };

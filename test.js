@@ -1,11 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mul, inv, split, combine } = require('./shamir.js');
+const { split, combine } = require('./shamir.js');
 
-test('GF(2^8) : exemples de la norme AES (FIPS 197) et inverses', () => {
-  assert.equal(mul(0x57, 0x83), 0xc1);
-  assert.equal(mul(0x57, 0x13), 0xfe);
-  for (let a = 1; a < 256; a++) assert.equal(mul(a, inv(a)), 1);
+test('les parts créées avant le passage à la bibliothèque de Privy restent lisibles', async () => {
+  assert.equal(await combine(`
+    shamir1.3.5.nv3IaoBSlVgGbzEKOOhlXZKlX5Uu9ztfwvbiuRVyKroFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
+    shamir1.3.1.0_fK0Sc6BdxNhrj0nR1AwCVVQ5JxQDVAeXm1alWmspMFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
+    shamir1.3.3.PYvk03hcdbmYcdHR_5y7Eg7loXWXvV7tRwc0PgwTJ-wFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
+  `), 'créé avant Privy 🔑');
 });
 
 test('tout groupe de parts ≥ seuil redonne le secret, les autres échouent', async () => {
@@ -45,7 +47,7 @@ test('entrées invalides', async () => {
   await assert.rejects(combine(`${a}\n${a}`), /manque 1/);
   await assert.rejects(combine(`${a}\n${other}`), /même partage/);
   await assert.rejects(combine(`${a}\nbonjour`), /illisible/);
-  const i = 'shamir1.2.2.'.length;
+  const i = b.lastIndexOf('.') + 1;
   const damaged = b.slice(0, i) + (b[i] === 'A' ? 'B' : 'A') + b.slice(i + 1);
   await assert.rejects(combine(`${a}\n${damaged}`), /Déchiffrement/);
   await assert.rejects(combine(`${a}\n${b}\n${damaged}`), /même numéro/);

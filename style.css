@@ -50,9 +50,9 @@ button:hover { border-color: var(--accent); }
 .error { margin: 1rem 0 0; color: var(--error); }
 .error:empty { display: none; }
 #summary { margin: 1.25rem 0 .75rem; }
-ol { margin: 0; padding: 0; list-style: none; counter-reset: part; display: grid; gap: .6rem; }
-li { counter-increment: part; display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) 6rem; gap: .5rem; align-items: center; }
-li::before { content: counter(part); color: var(--muted); font-variant-numeric: tabular-nums; }
+ol { margin: 0; padding: 0; list-style: none; display: grid; gap: .6rem; }
+li { display: grid; grid-template-columns: 2rem minmax(0, 1fr) 6rem; gap: .5rem; align-items: center; }
+li::before { content: attr(data-number); color: var(--muted); font-variant-numeric: tabular-nums; }
 code { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .row { display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem; }
 pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }

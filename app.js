@@ -10,19 +10,73 @@ async function copy(button, text) {
   setTimeout(() => { button.textContent = 'Copier'; }, 1500);
 }
 
+function download(name, text) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
+// La part est en dernier, après une ligne vide : le fichier entier peut être collé dans « Reconstituer »
+function shareFile(share, k, number) {
+  return `Partage de secret : part n° ${number}
+
+Cette part est un morceau d'un secret. Seule, elle ne permet pas de le retrouver :
+il faut réunir ${k} parts différentes du même partage.
+Gardez-la en lieu sûr et ne la publiez pas.
+
+Pour retrouver le secret, collez les ${k} parts dans « Reconstituer » sur cette page :
+https://loorisr.github.io/shamir/
+Page utilisable hors ligne, code et format des parts : https://github.com/loorisr/shamir
+
+${share}
+`;
+}
+
+function toggleQr(item, button, share, number) {
+  let image = item.querySelector('img');
+  if (image) {
+    image.hidden = !image.hidden;
+  } else {
+    const qr = qrcode(0, 'M'); // 0 : plus petite taille possible
+    try {
+      qr.addData(share);
+      qr.make();
+    } catch {
+      button.textContent = 'Trop long pour un QR code';
+      button.disabled = true;
+      return;
+    }
+    image = new Image();
+    image.src = qr.createDataURL(4);
+    image.alt = `QR code de la part ${number}`;
+    item.append(image);
+  }
+  button.setAttribute('aria-expanded', !image.hidden);
+}
+
 function shareItem(share) {
-  const number = share.split('.')[2];
+  const [, k, number] = share.split('.');
   const item = document.createElement('li');
   const code = document.createElement('code');
-  const button = document.createElement('button');
+  const actions = document.createElement('div');
   item.dataset.number = number;
   code.textContent = share;
   code.tabIndex = 0;
-  button.type = 'button';
-  button.textContent = 'Copier';
-  button.setAttribute('aria-label', `Copier la part ${number}`);
-  button.onclick = () => copy(button, share);
-  item.append(code, button);
+  for (const [label, action] of [
+    ['Copier', button => copy(button, share)],
+    ['Télécharger', () => download(`part-${number}.txt`, shareFile(share, k, number))],
+    ['QR code', button => toggleQr(item, button, share, number)],
+  ]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.setAttribute('aria-label', `${label}, part ${number}`);
+    button.onclick = () => action(button);
+    actions.append(button);
+  }
+  item.append(code, actions);
   return item;
 }
 
@@ -57,6 +111,10 @@ bind('split', async () => {
 });
 
 bind('combine', async () => {
-  $('recovered').textContent = await combine($('parts').value);
+  const { secret, rejected } = await combine($('parts').value);
+  $('recovered').textContent = secret;
+  $('rejected').textContent = rejected.length
+    ? `Part(s) ignorée(s), car abîmée(s) ou issue(s) d’un autre partage : n° ${rejected.join(', ')}.`
+    : '';
 });
 $('copy-secret').onclick = event => copy(event.target, $('recovered').textContent);

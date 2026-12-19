@@ -32,47 +32,92 @@ async function split(secret, n, k) {
   const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: IV }, key, padded));
 
   // La bibliothèque place le numéro de la part (aléatoire, de 1 à 255) dans le dernier octet
-  return (await sss.split(rawKey, n, k)).map(keyShare => {
+  const shares = (await sss.split(rawKey, n, k)).map(keyShare => {
     const body = new Uint8Array(KEY_LEN + sealed.length);
     body.set(keyShare.subarray(0, KEY_LEN));
     body.set(sealed, KEY_LEN);
     return `shamir1.${k}.${keyShare[KEY_LEN]}.${toBase64url(body)}`;
   });
+
+  // Relit toutes les parts avant de les montrer (échoue aussi si le secret contient de l'Unicode invalide)
+  const check = await combine(shares.join('\n'));
+  if (check.secret !== secret || check.rejected.length)
+    throw new Error('Vérification échouée, aucune part n’a été créée : le secret contient peut-être un caractère invalide.');
+  return shares;
 }
 
-function parse(share) {
-  const match = /^shamir1\.(\d{1,3})\.(\d{1,3})\.([\w-]+)$/.exec(share);
-  try {
-    const [k, x, body] = [Number(match[1]), Number(match[2]), fromBase64url(match[3])];
-    if (k < 2 || k > 255 || x < 1 || x > 255 || body.length <= KEY_LEN) throw 0;
-    return { k, x, y: body.subarray(0, KEY_LEN), sealed: body.subarray(KEY_LEN) };
-  } catch {
-    throw new Error(`Part illisible : « ${share.slice(0, 24)}… »`);
-  }
+// Retrouve les parts dans un texte collé : message entier, lignes coupées ou citées (« > »)…
+// Une part s'arrête à une ligne vide ou à une ligne de texte ordinaire.
+function parse(text) {
+  const clean = text
+    .replace(/[\r\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
+    .replace(/^[ \t\u00a0>]+|[ \t\u00a0,;]+$/gm, '');
+  const matches = clean.matchAll(/shamir1\.(\d{1,3})\.(\d{1,3})\.([\w-]+(?:\n[\w-]+$)*)/gm);
+  const unique = new Set(Array.from(matches, m => `${+m[1]}.${+m[2]}.${m[3].replaceAll('\n', '')}`));
+  return Array.from(unique, share => {
+    const [k, x, encoded] = share.split('.');
+    let body = new Uint8Array();
+    try { body = fromBase64url(encoded); } catch {} // base64 invalide : part abîmée
+    return {
+      k: Number(k), x: Number(x), y: body.subarray(0, KEY_LEN), sealed: body.subarray(KEY_LEN),
+      // texte chiffré = blocs de 64 octets + tag GCM de 16 octets
+      intact: k >= 2 && k <= 255 && x >= 1 && x <= 255
+        && body.length > KEY_LEN + 16 && (body.length - KEY_LEN - 16) % 64 === 0,
+    };
+  });
 }
 
-// `text` : les parts séparées par des espaces ou des retours à la ligne
-async function combine(text) {
-  const shares = [...new Set(text.split(/\s+/).filter(Boolean))].map(parse);
-  if (!shares.length) throw new Error('Aucune part fournie.');
-  const { k, sealed } = shares[0];
-  if (shares.some(s => s.k !== k || String(s.sealed) !== String(sealed)))
-    throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est abîmée.');
-  if (new Set(shares.map(s => s.x)).size < shares.length)
-    throw new Error('Deux parts différentes portent le même numéro : l’une est abîmée.');
-  if (shares.length < k)
-    throw new Error(`Il manque ${k - shares.length} part(s) : ${shares.length} fournie(s), ${k} nécessaires.`);
+// Toutes les listes obtenues en retirant `count` éléments
+function* without(list, count, from = 0) {
+  if (!count) yield list;
+  else for (let i = from; i <= list.length - count; i++) yield* without(list.toSpliced(i, 1), count - 1, i);
+}
 
+const countNumbers = shares => new Set(shares.map(s => s.x)).size;
+
+// Renvoie le secret, ou null si ces parts ne permettent pas de le déchiffrer
+async function decrypt(shares) {
+  if (countNumbers(shares) < shares.length) return null;
   const rawKey = await sss.combine(shares.map(s => Uint8Array.from([...s.y, s.x])));
   const key = await crypto.subtle.importKey('raw', rawKey, 'AES-GCM', false, ['decrypt']);
-  let padded;
   try {
-    padded = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: IV }, key, sealed));
+    const padded = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: IV }, key, shares[0].sealed));
+    // ignoreBOM : conserve un éventuel U+FEFF en tête du secret
+    return new TextDecoder('utf-8', { ignoreBOM: true }).decode(padded.subarray(0, padded.lastIndexOf(0x80)));
   } catch {
-    throw new Error('Déchiffrement impossible : au moins une part est abîmée.');
+    return null;
   }
-  // ignoreBOM : conserve un éventuel U+FEFF en tête du secret
-  return new TextDecoder('utf-8', { ignoreBOM: true }).decode(padded.subarray(0, padded.lastIndexOf(0x80)));
+}
+
+// Renvoie { secret, rejected }, où `rejected` liste les numéros des parts écartées
+async function combine(text) {
+  const shares = parse(text);
+  if (!shares.length) throw new Error('Aucune part reconnue : une part commence par « shamir1. ».');
+
+  // Le plus grand groupe de parts issues d'un même partage
+  const groups = Object.values(Object.groupBy(shares.filter(s => s.intact), s => `${s.k}.${s.sealed}`))
+    .sort((a, b) => b.length - a.length);
+  const group = groups[0] ?? [];
+  const found = countNumbers(group);
+  if (!found || found < group[0].k) {
+    const damaged = shares.filter(s => !s.intact).map(s => s.x);
+    if (damaged.length) throw new Error(`Part abîmée ou incomplète : n° ${damaged.join(', ')}.`);
+    if (groups.length > 1) throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est abîmée.');
+    throw new Error(`Il manque ${group[0].k - found} part(s) : ${found} fournie(s), ${group[0].k} nécessaires.`);
+  }
+
+  // Essaie toutes les parts, puis en retire une, deux… jusqu'à ce que GCM valide le résultat.
+  // shortcut: recherche limitée à 5 s, à revoir si beaucoup de parts abîmées doivent être tolérées
+  const deadline = Date.now() + 5000;
+  for (let dropped = 0; group.length - dropped >= group[0].k; dropped++) {
+    for (const kept of without(group, dropped)) {
+      const secret = await decrypt(kept);
+      if (secret !== null)
+        return { secret, rejected: shares.filter(s => !kept.includes(s)).map(s => s.x) };
+      if (Date.now() > deadline) throw new Error('Déchiffrement impossible : trop de parts abîmées. Essayez avec moins de parts.');
+    }
+  }
+  throw new Error('Déchiffrement impossible : au moins une part est abîmée. Ajoutez-en d’autres si vous en avez.');
 }
 
 if (typeof module === 'object') module.exports = { split, combine };

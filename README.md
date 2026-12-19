@@ -21,6 +21,23 @@ Tout se passe dans le navigateur : aucun serveur, rien à installer, aucune conn
 Ouvrir `index.html`, directement depuis le disque (y compris hors ligne) ou via un
 hébergement statique en HTTPS.
 
+Chaque part peut être copiée, téléchargée dans un fichier texte avec son mode d'emploi, ou affichée
+en QR code (pour un secret d'environ 1 600 octets au plus). Le QR code contient la part en texte :
+lisez-le avec une application de lecture, puis collez le texte obtenu dans la page.
+
+Pour reconstituer, collez les parts à la suite, dans n'importe quel ordre. Le texte autour et les lignes
+coupées par un e-mail ne gênent pas. S'il y a plus de parts que nécessaire, celles qui sont abîmées
+sont écartées et signalées.
+
+### Pour un secret important
+
+La version en ligne dépend de GitHub et du compte qui la publie. Préférez une copie locale :
+
+1. téléchargez ce dépôt (*Code → Download ZIP*) et décompressez-le ;
+2. coupez la connexion et ouvrez `index.html` dans une fenêtre privée, sans extensions ;
+3. vérifiez que les parts redonnent bien le secret avant de supprimer l'original ;
+4. fermez la fenêtre et videz le presse-papiers.
+
 Gardez une copie de ce dépôt avec vos parts : il faut cet outil, ou le format ci-dessous, pour les relire.
 
 ## Fonctionnement
@@ -32,9 +49,9 @@ Gardez une copie de ce dépôt avec vos parts : il faut cet outil, ou le format 
    x⁸ + x⁴ + x³ + x + 1. La part numéro *x* (aléatoire, de 1 à 255) contient les valeurs en *x*.
 3. Une part s'écrit `shamir1.<k>.<x>.<base64url(valeurs (32 octets) ‖ texte chiffré ‖ tag GCM (16 octets))>`.
 
-À la reconstitution, GCM détecte une part fausse ou abîmée (mais pas laquelle) : la page affiche
-une erreur, jamais un faux secret. Une part révèle *k*, son numéro et
-la taille du secret arrondie à 64 octets.
+À la création, toutes les parts sont relues avant d'être affichées. À la reconstitution, GCM valide le
+résultat : si une part est fausse ou abîmée, la page essaie sans elle, et affiche une erreur s'il n'en
+reste pas assez. Une part révèle *k*, son numéro et la taille du secret arrondie à 64 octets.
 
 Le schéma reprend celui de [sss](https://github.com/dsprenkels/sss), avec AES-GCM à la place
 de XSalsa20-Poly1305 : **les parts créées avec sss-node ne sont pas lisibles ici**.
@@ -52,3 +69,9 @@ Elle est copiée dans `vendor/` sous licence Apache-2.0, avec une enveloppe pour
 ```shell
 node --test
 ```
+
+## Licence
+
+[MIT](LICENSE). Bibliothèques copiées dans `vendor/` :
+[shamir-secret-sharing](https://github.com/privy-io/shamir-secret-sharing) 0.0.4 (Apache-2.0) et
+[qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (MIT, non modifiée).

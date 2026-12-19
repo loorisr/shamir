@@ -2,7 +2,8 @@
 <html lang="fr">
 <head>
   <meta charset="utf-8">
-  <!-- Aucune connexion sortante possible : le secret ne peut pas quitter la page -->
+  <!-- Le code n'envoie rien. Cette règle bloque en plus les requêtes réseau et les formulaires, mais pas
+       une redirection : c'est un filet de sécurité, pas une garantie. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
@@ -45,13 +46,14 @@
     <section aria-labelledby="combine-title">
       <h2 id="combine-title">Reconstituer</h2>
       <form id="combine-form" autocomplete="off">
-        <label for="parts">Parts, une par ligne</label>
+        <label for="parts">Parts, l’une après l’autre</label>
         <textarea id="parts" rows="9" required spellcheck="false" autocapitalize="off" placeholder="shamir1.3.1.…&#10;shamir1.3.4.…&#10;shamir1.3.5.…"></textarea>
         <button class="primary">Retrouver le secret</button>
       </form>
       <p id="combine-error" class="error" role="alert"></p>
       <div id="combine-result" hidden>
         <div class="row"><h3>Secret</h3><button type="button" id="copy-secret">Copier</button></div>
+        <p id="rejected" class="error" role="status"></p>
         <pre id="recovered" tabindex="0"></pre>
       </div>
     </section>
@@ -62,6 +64,7 @@
   </footer>
 
   <script src="vendor/shamir-secret-sharing.js"></script>
+  <script src="vendor/qrcode-generator.js"></script>
   <script src="shamir.js"></script>
   <script src="app.js"></script>
 </body>

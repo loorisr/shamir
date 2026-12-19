@@ -1,9 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { split, combine } = require('./shamir.js');
+const qrcode = require('./vendor/qrcode-generator.js');
+
+const recover = async text => (await combine(text)).secret;
+// Change le caractère `i` du corps d'une part (0 à 41 : morceau de clé ; ensuite : texte chiffré)
+const damage = (share, i) => {
+  const at = share.lastIndexOf('.') + 1 + i;
+  return share.slice(0, at) + (share[at] === 'A' ? 'B' : 'A') + share.slice(at + 1);
+};
 
 test('les parts créées avant le passage à la bibliothèque de Privy restent lisibles', async () => {
-  assert.equal(await combine(`
+  assert.equal(await recover(`
     shamir1.3.5.nv3IaoBSlVgGbzEKOOhlXZKlX5Uu9ztfwvbiuRVyKroFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
     shamir1.3.1.0_fK0Sc6BdxNhrj0nR1AwCVVQ5JxQDVAeXm1alWmspMFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
     shamir1.3.3.PYvk03hcdbmYcdHR_5y7Eg7loXWXvV7tRwc0PgwTJ-wFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
@@ -15,7 +23,7 @@ test('tout groupe de parts ≥ seuil redonne le secret, les autres échouent', a
   const shares = await split(secret, 5, 3);
   for (let mask = 1; mask < 32; mask++) {
     const group = shares.filter((_, i) => mask & (1 << i));
-    if (group.length >= 3) assert.equal(await combine(group.reverse().join('\n')), secret);
+    if (group.length >= 3) assert.equal(await recover(group.reverse().join('\n')), secret);
     else {
       await assert.rejects(combine(group.join('\n')), /manque/);
       // même en falsifiant le seuil inscrit dans les parts
@@ -27,28 +35,62 @@ test('tout groupe de parts ≥ seuil redonne le secret, les autres échouent', a
 
 test('cas limites : 255 parts, longueurs autour du bourrage, octets 0x80, BOM', async () => {
   const all = await split('x', 255, 255);
-  assert.equal(await combine(all.join(' ')), 'x');
+  assert.equal(await recover(all.join(' ')), 'x');
   for (const s of ['a'.repeat(63), 'a'.repeat(64), '\u0080\0\0', '\uFEFFa', 'é'.repeat(100000)])
-    assert.equal(await combine((await split(s, 2, 2)).join('\n')), s);
+    assert.equal(await recover((await split(s, 2, 2)).join('\n')), s);
 });
 
 test('la longueur du secret est masquée', async () => {
   const [[a], [b]] = [await split('a', 2, 2), await split('a'.repeat(63), 2, 2)];
-  assert.equal(a.length, b.length);
+  assert.equal(a.split('.')[3].length, b.split('.')[3].length); // sans le numéro, de 1 à 3 chiffres
 });
 
 test('entrées invalides', async () => {
   for (const [n, k] of [[3, 1], [2, 3], [256, 2], [2.5, 2], [NaN, 2]])
     await assert.rejects(split('x', n, k), /Il faut/);
   await assert.rejects(split('', 3, 2), /vide/);
+  await assert.rejects(split('a\ud800b', 3, 2), /Vérification échouée/);
   const [a, b] = await split('x', 3, 2);
   const [, other] = await split('x', 3, 2);
   await assert.rejects(combine(''), /Aucune/);
+  await assert.rejects(combine('bonjour'), /Aucune/);
   await assert.rejects(combine(`${a}\n${a}`), /manque 1/);
   await assert.rejects(combine(`${a}\n${other}`), /même partage/);
-  await assert.rejects(combine(`${a}\nbonjour`), /illisible/);
-  const i = b.lastIndexOf('.') + 1;
-  const damaged = b.slice(0, i) + (b[i] === 'A' ? 'B' : 'A') + b.slice(i + 1);
-  await assert.rejects(combine(`${a}\n${damaged}`), /Déchiffrement/);
-  await assert.rejects(combine(`${a}\n${b}\n${damaged}`), /même numéro/);
+  await assert.rejects(combine(`${a}\n${b.slice(0, -1)}`), /abîmée ou incomplète/);
+  await assert.rejects(combine(`${a}\n${damage(b, 0)}`), /Déchiffrement/);
+});
+
+test('les parts sont retrouvées dans un texte mis en forme', async () => {
+  const parts = (await split('secret', 5, 3)).slice(0, 3);
+  const wrap = s => s.replace(/.{76}/g, '$&\n');
+  for (const text of [
+    parts.map(wrap).join('\n'),
+    parts.map(wrap).join('\r\n\r\n').replaceAll('\n', '\r\n'),
+    parts.map(s => wrap(s).replace(/^/gm, '> > ')).join('\n> >\n'),
+    parts.join(', '),
+    parts.join(',\n'),
+    parts.map(s => s + '\u200b').join('\n'),
+    parts.map(s => `Bonjour,\nvoici ta part : ${wrap(s)}\n\nCordialement\n`).join(''),
+    parts.map(s => `Partage de secret : part\n\n${s}\n`).join(''),
+  ]) assert.deepEqual(await combine(text), { secret: 'secret', rejected: [] }, text);
+});
+
+test('les parts abîmées sont écartées s’il en reste assez', async () => {
+  const p = await split('secret', 7, 3);
+  const [foreign] = await split('autre', 3, 2);
+  const number = s => Number(s.split('.')[2]);
+  const bad = [damage(p[0], 5), damage(p[1], 100), p[2].slice(0, -3), damage(p[3], 20)];
+  assert.deepEqual(await combine([...bad, foreign, ...p.slice(4)].join('\n')),
+    { secret: 'secret', rejected: [...p.slice(0, 4), foreign].map(number) });
+  // même numéro, contenu différent
+  assert.deepEqual(await combine([damage(p[4], 0), ...p.slice(4)].join('\n')), { secret: 'secret', rejected: [number(p[4])] });
+  // une de trop abîmée
+  await assert.rejects(combine([...bad, ...p.slice(5)].join('\n')), /abîmée/);
+});
+
+test('une part tient dans un QR code jusqu’à 1 663 octets de secret', async () => {
+  const make = s => { const qr = qrcode(0, 'M'); qr.addData(s); qr.make(); };
+  make((await split('a'.repeat(1663), 255, 100))[0]);
+  const [tooLong] = await split('a'.repeat(1664), 2, 2);
+  assert.throws(() => make(tooLong));
 });

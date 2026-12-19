@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { split, combine } = require('./shamir.js');
+const { split, combine, toManual } = require('./shamir.js');
 const qrcode = require('./vendor/qrcode-generator.js');
 
 const recover = async text => (await combine(text)).secret;
@@ -13,12 +13,15 @@ const damage = (share, i, field = 3) => {
 const withoutChecksum = share => share.slice(0, share.lastIndexOf('.'));
 const number = share => Number(share.split('.')[2]);
 
+// Parts 5, 1 et 3 d'un partage 3 sur 5 créé par la toute première version
+const fixed = [
+  'shamir1.3.5.nv3IaoBSlVgGbzEKOOhlXZKlX5Uu9ztfwvbiuRVyKroFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA',
+  'shamir1.3.1.0_fK0Sc6BdxNhrj0nR1AwCVVQ5JxQDVAeXm1alWmspMFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA',
+  'shamir1.3.3.PYvk03hcdbmYcdHR_5y7Eg7loXWXvV7tRwc0PgwTJ-wFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA',
+];
+
 test('les parts créées avant le passage à la bibliothèque de Privy restent lisibles', async () => {
-  assert.equal(await recover(`
-    shamir1.3.5.nv3IaoBSlVgGbzEKOOhlXZKlX5Uu9ztfwvbiuRVyKroFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
-    shamir1.3.1.0_fK0Sc6BdxNhrj0nR1AwCVVQ5JxQDVAeXm1alWmspMFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
-    shamir1.3.3.PYvk03hcdbmYcdHR_5y7Eg7loXWXvV7tRwc0PgwTJ-wFZTFYcZB-XGZfnHTln23REKxyCdWe32TBr1blr6eZvilhCSlmLYR1TcfLX8Cz2dp1hgSFNvDrfctKRgC79n4W6G-y_5NVAWZ_7Qur_I8BjA
-  `), 'créé avant Privy 🔑');
+  assert.equal(await recover(fixed.join('\n')), 'créé avant Privy 🔑');
 });
 
 test('tout groupe de parts ≥ seuil redonne le secret, les autres échouent', async () => {
@@ -113,4 +116,59 @@ test('une part tient dans un QR code jusqu’à 1 663 octets de secret', async (
   make((await split('a'.repeat(1663), 255, 100))[0]);
   const [tooLong] = await split('a'.repeat(1664), 2, 2);
   assert.throws(() => make(tooLong));
+});
+
+test('format à recopier : exemple figé', async () => {
+  assert.equal(await toManual(fixed[0]), [
+    'Part 5 : 9 lignes, seuil 3',
+    ' 1 KVYW GTM0 AAAN G1KF 6453  CW',
+    ' 2 HT35 BP9A AQWN 5VVK PQY2  8E',
+    ' 3 YVHB J5BJ 5AX0 AS9H B1RS  8X',
+    ' 4 0ZJW CSFS RX75 KXPX 245C  M3',
+    ' 5 E84X B7PZ CK0T YNQ5 NYKS  J8',
+    ' 6 KFH9 C44J JSHD GHTM VHYB  97',
+    ' 7 BZ0B 7PET EP30 919P Y3NQ  31',
+    ' 8 VJTA 8R0B QXKY 2VM6 ZCQZ  TQ',
+    ' 9 JDAG 2SKZ XM5T QZ4F 0660  K0',
+  ].join('\n'));
+});
+
+test('format à recopier : saisies tolérées', async () => {
+  const [a, b, c] = await Promise.all(fixed.map(toManual));
+  const expected = { secret: 'créé avant Privy 🔑', rejected: [] };
+  const eachLine = (text, change) => text.split('\n').map((line, i) => i ? change(line) : line).join('\n');
+  for (const text of [
+    [a, b, c].join('\n'),
+    [a, b, c].join('\n\n').toLowerCase().replaceAll('\n', '\r\n'),
+    [eachLine(a, l => l.slice(0, 3) + l.slice(3).replaceAll('0', 'O').replaceAll('1', 'l').replaceAll('V', 'u')), b, c].join('\n'),
+    [eachLine(a, l => l.slice(0, 3) + l.slice(3).replaceAll(' ', '')), eachLine(b, l => l.replace(/^ (\d) /, '$1. ').replaceAll('  ', ' - ')), c].join('\n'),
+    [a, b, c].map(m => m.split('\n')).map(([title, ...lines]) => [title, ...lines.reverse()].join('\n\n')).join('\n'),
+    [a, b, c].join('\n').replace(/^/gm, '> '),
+    `Bonjour,\nvoici ma part :\n\n${a}\n\nCordialement\n${fixed[1]}\n${c}`,
+    [a, b, c, fixed[0]].join('\n'), // la même part sous deux formes
+  ]) assert.deepEqual(await combine(text), expected, text);
+
+  for (const secret of ['a', 'a'.repeat(63), 'a'.repeat(64), 'é'.repeat(1500)]) {
+    const parts = await split(secret, 255, 2);
+    assert.equal(await recover((await Promise.all(parts.slice(0, 2).map(toManual))).join('\n')), secret);
+  }
+});
+
+test('format à recopier : la ligne fautive est désignée', async () => {
+  const [a, b, c] = await Promise.all(fixed.map(toManual));
+  const fails = (bad, message) => assert.rejects(combine([bad, b, c].join('\n')), message);
+  await fails(a.replace('0ZJW', '0ZJX'), /n° 5 \(ligne\(s\) 4\)/);
+  await fails(a.replace('0ZJW', '0ZW'), /n° 5 \(ligne\(s\) 4\)/);
+  await fails(a.replace('0ZJW', 'Z0JW').replace('B7PZ', '87PZ'), /n° 5 \(ligne\(s\) 4, 5\)/);
+  await fails(a.split('\n').slice(0, -1).join('\n'), /n° 5 \(ligne\(s\) 9\)/);
+  await fails(a.replace(/^ 2 .*$/m, b.split('\n')[2]), /n° 5 \(ligne\(s\) 2\)/); // ligne d'une autre part
+  await fails(a.replace(/^ 2 /m, ' 3 '), /n° 5 \(ligne\(s\) 2\)/); // numéro de ligne faux
+  for (const title of ['Part 6 : 9 lignes, seuil 3', 'Part 5 : 8 lignes, seuil 3', 'Part 5 : 9 lignes, seuil 2'])
+    await fails(a.replace(/^.*/, title), /\(vérifiez surtout son titre\)/);
+  // seul le contrôle est mal recopié : la part reste utilisable
+  assert.equal(await recover([a.replace('M3', 'M4'), b, c].join('\n')), 'créé avant Privy 🔑');
+  // il reste assez de bonnes parts
+  const parts = await split('secret', 4, 3);
+  const incomplete = (await toManual(parts[0])).replace(/^ 5 .*\n/m, '');
+  assert.deepEqual(await combine([incomplete, ...parts.slice(1)].join('\n')), { secret: 'secret', rejected: [number(parts[0])] });
 });

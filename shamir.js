@@ -52,28 +52,94 @@ async function split(secret, n, k) {
   return shares;
 }
 
+// Format à recopier à la main : base32 de Crockford, sans I, L, O ni U
+const BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+function toBase32(bytes) {
+  const bits = Array.from(bytes, b => b.toString(2).padStart(8, '0')).join('');
+  return bits.match(/.{1,5}/g).map(five => BASE32[parseInt(five.padEnd(5, '0'), 2)]).join('');
+}
+
+function fromBase32(digits) {
+  const bits = Array.from(digits, c => BASE32.indexOf(c).toString(2).padStart(5, '0')).join('');
+  return Uint8Array.from(bits.match(/.{8}/g) ?? [], byte => parseInt(byte, 2));
+}
+
+// Deux caractères par ligne. Ils dépendent aussi du titre et du numéro de la ligne.
+async function lineCheck(k, x, total, line, digits) {
+  const text = new TextEncoder().encode(`shamir1.${k}.${x}.${total}.${line}.${digits}`);
+  return toBase32(new Uint8Array(await crypto.subtle.digest('SHA-256', text)).subarray(0, 2)).slice(0, 2);
+}
+
+async function toManual(share) {
+  const [, k, x, encoded] = share.split('.');
+  const rows = toBase32(fromBase64url(encoded)).match(/.{1,20}/g);
+  const lines = await Promise.all(rows.map(async (digits, i) =>
+    `${String(i + 1).padStart(2)} ${digits.match(/.{1,4}/g).join(' ').padEnd(24)}  ${await lineCheck(k, x, rows.length, i + 1, digits)}`));
+  return [`Part ${x} : ${rows.length} lignes, seuil ${k}`, ...lines].join('\n');
+}
+
+// Lit les parts recopiées à la main : chaque titre est suivi de ses lignes, dans n'importe quel ordre
+async function parseManual(text) {
+  const shares = [];
+  const blocks = text.split(/^(?=\W*part\s+(?:n°\s*)?\d)/im);
+  for (const block of blocks) {
+    const title = /^\W*part\s+(?:n°\s*)?(\d{1,3})[^\d\n]+(\d{1,5})[^\d\n]+(\d{1,3})[^\d\n]*$/im.exec(block);
+    if (!title) continue;
+    const [x, total, k] = title.slice(1).map(Number);
+    const rows = new Map();
+    for (const [, number, content] of block.matchAll(/^(\d{1,5})[ \t.:)-]+([a-z\d \t.-]+)$/gim)) {
+      const line = Number(number);
+      if (line < 1 || line > total || rows.get(line)?.valid) continue;
+      const chars = content.replace(/[^a-z\d]/gi, '').toUpperCase().replaceAll('O', '0').replaceAll('U', 'V').replace(/[IL]/g, '1');
+      const digits = chars.slice(0, -2);
+      rows.set(line, { digits, valid: chars.slice(-2) === await lineCheck(k, x, total, line, digits) });
+    }
+    if (!rows.size) continue;
+    const wrong = [];
+    let digits = '';
+    for (let line = 1; line <= total; line++) {
+      if (!rows.get(line)?.valid) wrong.push(line);
+      digits += rows.get(line)?.digits ?? '';
+    }
+    shares.push({
+      k, x, encoded: toBase64url(fromBase32(digits)), suspect: wrong.length > 0,
+      label: x + (wrong.length === total ? ' (vérifiez surtout son titre)' : wrong.length ? ` (ligne(s) ${wrong.join(', ')})` : ''),
+    });
+  }
+  return shares;
+}
+
 // Retrouve les parts dans un texte collé : message entier, lignes coupées ou citées (« > »)…
 // Une part s'arrête à une ligne vide ou à une ligne de texte ordinaire.
 async function parse(text) {
   const clean = text
     .replace(/[\r\u00ad\u200b-\u200f\u2060\ufeff]/g, '')
-    .replace(/^[ \t\u00a0>]+|[ \t\u00a0,;]+$/gm, '')
-    .replace(/\n(?!shamir1\.)(?=[\w.-]+$)/gm, ''); // recolle les lignes coupées
-  const matches = clean.matchAll(/shamir1\.(\d{1,3})\.(\d{1,3})\.([\w-]+)(?:\.([\w-]+))?/g);
-  const unique = new Set(Array.from(matches, m => `${+m[1]}.${+m[2]}.${m[3]}.${m[4] ?? ''}`));
-  return Promise.all(Array.from(unique, async share => {
-    const [k, x, encoded, sum] = share.split('.');
+    .replace(/^[ \t\u00a0>]+|[ \t\u00a0,;]+$/gm, '');
+  const joined = clean.replace(/\n(?!shamir1\.)(?=[\w.-]+$)/gm, ''); // recolle les lignes coupées
+  const matches = joined.matchAll(/shamir1\.(\d{1,3})\.(\d{1,3})\.([\w-]+)(?:\.([\w-]+))?/g);
+  const found = await Promise.all(Array.from(matches, async ([, k, x, encoded, sum]) => ({
+    k: Number(k), x: Number(x), encoded, label: String(Number(x)),
+    // les premières parts créées n'ont pas de somme de contrôle
+    suspect: sum !== undefined && sum !== await checksum(`shamir1.${Number(k)}.${Number(x)}.${encoded}`),
+  })));
+
+  // Une même part fournie plusieurs fois ne compte qu'une fois, de préférence sans erreur de contrôle
+  const unique = new Map();
+  for (const share of [...found, ...await parseManual(clean)]) {
+    const id = `${share.k}.${share.x}.${share.encoded}`;
+    if (unique.get(id)?.suspect ?? true) unique.set(id, share);
+  }
+  return Array.from(unique.values(), ({ encoded, ...share }) => {
     let body = new Uint8Array();
     try { body = fromBase64url(encoded); } catch {} // base64 invalide : part abîmée
     return {
-      k: Number(k), x: Number(x), y: body.subarray(0, KEY_LEN), sealed: body.subarray(KEY_LEN),
+      ...share, y: body.subarray(0, KEY_LEN), sealed: body.subarray(KEY_LEN),
       // texte chiffré = blocs de 64 octets + tag GCM de 16 octets
-      intact: k >= 2 && k <= 255 && x >= 1 && x <= 255
+      intact: share.k >= 2 && share.k <= 255 && share.x >= 1 && share.x <= 255
         && body.length > KEY_LEN + 16 && (body.length - KEY_LEN - 16) % 64 === 0,
-      // les premières parts créées n'ont pas de somme de contrôle
-      suspect: sum !== '' && sum !== await checksum(`shamir1.${k}.${x}.${encoded}`),
     };
-  }));
+  });
 }
 
 // Toutes les listes obtenues en retirant `count` éléments
@@ -101,13 +167,13 @@ async function decrypt(shares) {
 // Renvoie { secret, rejected }, où `rejected` liste les numéros des parts écartées
 async function combine(text) {
   const shares = await parse(text);
-  if (!shares.length) throw new Error('Aucune part reconnue : une part commence par « shamir1. ».');
+  if (!shares.length) throw new Error('Aucune part reconnue : une part commence par « shamir1. » ou, recopiée, par « Part ».');
 
   // Le plus grand groupe de parts issues d'un même partage
   const groups = Object.values(Object.groupBy(shares.filter(s => s.intact), s => `${s.k}.${s.sealed}`))
     .sort((a, b) => b.length - a.length);
   const group = groups[0] ?? [];
-  const damaged = shares.filter(s => !s.intact || s.suspect).map(s => s.x);
+  const damaged = shares.filter(s => !s.intact || s.suspect).map(s => s.label);
   const found = countNumbers(group);
   if (!found || found < group[0].k) {
     if (damaged.length) throw new Error(`Part abîmée ou incomplète : n° ${damaged.join(', ')}.`);
@@ -134,4 +200,4 @@ async function combine(text) {
     : 'au moins une part est abîmée. Ajoutez-en d’autres si vous en avez.'));
 }
 
-if (typeof module === 'object') module.exports = { split, combine };
+if (typeof module === 'object') module.exports = { split, combine, toManual };

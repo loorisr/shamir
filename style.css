@@ -53,10 +53,13 @@ button:hover:enabled { border-color: var(--accent); }
 #summary { margin: 1.25rem 0 .75rem; }
 ol { margin: 0; padding: 0; list-style: none; display: grid; gap: .6rem; }
 li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .5rem; align-items: center; }
-li > div, li > img { grid-column: 2; }
+li > div, li > img, li > figure { grid-column: 2; }
 li > div { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .6rem; }
 li button { padding-inline: .55rem; }
 li > img { max-width: 100%; margin-bottom: .6rem; image-rendering: pixelated; }
+figure { min-width: 0; margin: 0 0 .6rem; }
+figure pre { margin: 0; padding: .6rem; font-size: .8rem; white-space: pre; overflow-x: auto; }
+figcaption { margin-top: .4rem; color: var(--muted); font-size: .85rem; }
 li::before { content: attr(data-number); color: var(--muted); font-variant-numeric: tabular-nums; }
 code { overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .row { display: flex; justify-content: space-between; align-items: center; margin-top: 1.25rem; }

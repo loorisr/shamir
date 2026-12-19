@@ -34,28 +34,46 @@ ${share}
 `;
 }
 
-function toggleQr(item, button, share, number) {
-  let image = item.querySelector('img');
-  if (image) {
-    image.hidden = !image.hidden;
-  } else {
-    // 0 : plus petite taille possible. Q résiste mieux aux taches que M, et mieux que H, plus dense
-    // (mesuré avec ZXing et jsQR). Au-delà de 482 caractères, Q deviendrait difficile à scanner.
-    const qr = qrcode(0, share.length <= 482 ? 'Q' : 'M');
+async function qrImage(share, number) {
+  // 0 : plus petite taille possible. Q résiste mieux aux taches que M, et mieux que H, plus dense
+  // (mesuré avec ZXing et jsQR). Au-delà de 482 caractères, Q deviendrait difficile à scanner.
+  const qr = qrcode(0, share.length <= 482 ? 'Q' : 'M');
+  qr.addData(share);
+  qr.make(); // échoue si la part est trop longue
+  const image = new Image();
+  image.src = qr.createDataURL(4);
+  image.alt = `QR code de la part ${number}`;
+  return image;
+}
+
+async function manualCopy(share) {
+  const figure = document.createElement('figure');
+  const text = document.createElement('pre');
+  const caption = document.createElement('figcaption');
+  text.textContent = await toManual(share);
+  text.tabIndex = 0;
+  caption.textContent = 'Recopiez tout, avec le titre et les numéros de ligne. Il n’y a jamais de I, L, O ni U : '
+    + 'ce sont des 1, 0 ou V. Les deux derniers caractères vérifient la ligne.';
+  figure.append(text, caption);
+  return figure;
+}
+
+// Crée l'élément au premier clic, puis l'affiche ou le masque
+function toggler(item, create) {
+  let creation;
+  return async button => {
+    const first = !creation;
+    creation ??= create();
     try {
-      qr.addData(share);
-      qr.make();
+      const element = await creation;
+      if (first) item.append(element);
+      else element.hidden = !element.hidden;
+      button.setAttribute('aria-expanded', !element.hidden);
     } catch {
       button.textContent = 'Trop long pour un QR code';
       button.disabled = true;
-      return;
     }
-    image = new Image();
-    image.src = qr.createDataURL(4);
-    image.alt = `QR code de la part ${number}`;
-    item.append(image);
-  }
-  button.setAttribute('aria-expanded', !image.hidden);
+  };
 }
 
 function shareItem(share) {
@@ -69,7 +87,8 @@ function shareItem(share) {
   for (const [label, action] of [
     ['Copier', button => copy(button, share)],
     ['Télécharger', () => download(`part-${number}.txt`, shareFile(share, k, number))],
-    ['QR code', button => toggleQr(item, button, share, number)],
+    ['QR code', toggler(item, () => qrImage(share, number))],
+    ['À recopier', toggler(item, () => manualCopy(share))],
   ]) {
     const button = document.createElement('button');
     button.type = 'button';

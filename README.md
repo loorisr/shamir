@@ -27,6 +27,17 @@ lisez-le avec une application de lecture, puis collez le texte obtenu dans la pa
 moins de 256 octets, il tolère une tache d'environ 15 % de sa surface, hors des trois grands carrés
 d'angle. Au-delà, il est moins résistant.
 
+Pour écrire une part sur papier, « À recopier » l'affiche en lignes numérotées, sans caractères
+ambigus. Saisissez-la ensuite dans la page, titre et numéros de ligne compris : les majuscules et les
+espaces ne comptent pas, et la page indique les lignes à vérifier.
+
+```
+Part 5 : 9 lignes, seuil 3
+ 1 KVYW GTM0 AAAN G1KF 6453  CW
+ 2 HT35 BP9A AQWN 5VVK PQY2  8E
+ …
+```
+
 Pour reconstituer, collez les parts à la suite, dans n'importe quel ordre. Le texte autour et les lignes
 coupées par un e-mail ne gênent pas. S'il y a plus de parts que nécessaire, celles qui sont abîmées
 sont écartées et signalées.
@@ -52,6 +63,10 @@ Gardez une copie de ce dépôt avec vos parts : il faut cet outil, ou le format 
 3. Une part s'écrit `shamir1.<k>.<x>.<base64url(valeurs (32 octets) ‖ texte chiffré ‖ tag GCM (16 octets))>.<contrôle>`.
    Le contrôle est formé des 6 premiers caractères du SHA-256, en base64url, de tout ce qui précède
    son point. Il désigne une part mal recopiée ; les premières parts créées n'en ont pas.
+
+Le format à recopier contient les mêmes octets en base32 de Crockford, par lignes de 20 caractères suivies
+de 2 caractères de contrôle : les 10 premiers bits du SHA-256 de
+`shamir1.<k>.<x>.<nombre de lignes>.<numéro de ligne>.<les 20 caractères>`.
 
 À la création, toutes les parts sont relues avant d'être affichées. À la reconstitution, GCM valide le
 résultat : si une part est fausse ou abîmée, la page essaie sans elle, et affiche une erreur s'il n'en

@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <!-- Aucune connexion sortante possible : le secret ne peut pas quitter la page -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Partage de secret — Shamir</title>
+  <meta name="description" content="Découper un secret en plusieurs parts, dont un certain nombre suffit à le reconstituer.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🔑</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Partage de secret</h1>
+    <p>Découpez un secret en plusieurs parts. Il en faut un certain nombre pour le retrouver ; avec moins, on n’apprend rien de son contenu.</p>
+  </header>
+
+  <main>
+    <section aria-labelledby="split-title">
+      <h2 id="split-title">Partager</h2>
+      <form id="split-form" autocomplete="off">
+        <label for="secret">Secret</label>
+        <textarea id="secret" rows="5" required spellcheck="false" autocapitalize="off" placeholder="Mot de passe, phrase de récupération, clé…"></textarea>
+        <div class="numbers">
+          <div>
+            <label for="total">Nombre total de parts</label>
+            <input id="total" type="number" min="2" max="255" value="5" required>
+          </div>
+          <div>
+            <label for="threshold">Parts nécessaires</label>
+            <input id="threshold" type="number" min="2" max="5" value="3" required>
+          </div>
+        </div>
+        <button class="primary">Créer les parts</button>
+      </form>
+      <p id="split-error" class="error" role="alert"></p>
+      <div id="split-result" hidden>
+        <p id="summary" role="status"></p>
+        <ol id="shares"></ol>
+      </div>
+    </section>
+
+    <section aria-labelledby="combine-title">
+      <h2 id="combine-title">Reconstituer</h2>
+      <form id="combine-form" autocomplete="off">
+        <label for="parts">Parts, une par ligne</label>
+        <textarea id="parts" rows="9" required spellcheck="false" autocapitalize="off" placeholder="shamir1.3.1.…&#10;shamir1.3.4.…&#10;shamir1.3.5.…"></textarea>
+        <button class="primary">Retrouver le secret</button>
+      </form>
+      <p id="combine-error" class="error" role="alert"></p>
+      <div id="combine-result" hidden>
+        <div class="row"><h3>Secret</h3><button type="button" id="copy-secret">Copier</button></div>
+        <pre id="recovered" tabindex="0"></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Tout est calculé dans votre navigateur ; rien n’est envoyé ni enregistré. La page fonctionne aussi hors ligne.</p>
+  </footer>
+
+  <script src="shamir.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

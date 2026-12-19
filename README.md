@@ -4,6 +4,18 @@ Page web statique pour découper un secret en *n* parts, dont *k* suffisent à l
 reconstituer ([partage de Shamir](https://fr.wikipedia.org/wiki/Partage_de_cl%C3%A9_secr%C3%A8te_de_Shamir)).
 Tout se passe dans le navigateur : aucun serveur, aucune dépendance, aucune connexion sortante.
 
+**En ligne : <https://loorisr.github.io/shamir/>**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="captures/sombre.png">
+  <img src="captures/clair.png" alt="La page sur ordinateur : à gauche, un secret découpé en 5 parts dont 3 suffisent ; à droite, le secret reconstitué à partir de 3 parts.">
+</picture>
+
+<details>
+<summary>Sur mobile</summary>
+<img src="captures/mobile.png" width="320" alt="La page sur mobile : les deux formulaires sont l'un sous l'autre.">
+</details>
+
 ## Utilisation
 
 Ouvrir `index.html`, directement depuis le disque (y compris hors ligne) ou via un

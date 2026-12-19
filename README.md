@@ -23,7 +23,9 @@ hébergement statique en HTTPS.
 
 Chaque part peut être copiée, téléchargée dans un fichier texte avec son mode d'emploi, ou affichée
 en QR code (pour un secret d'environ 1 600 octets au plus). Le QR code contient la part en texte :
-lisez-le avec une application de lecture, puis collez le texte obtenu dans la page.
+lisez-le avec une application de lecture, puis collez le texte obtenu dans la page. Pour un secret de
+moins de 256 octets, il tolère une tache d'environ 15 % de sa surface, hors des trois grands carrés
+d'angle. Au-delà, il est moins résistant.
 
 Pour reconstituer, collez les parts à la suite, dans n'importe quel ordre. Le texte autour et les lignes
 coupées par un e-mail ne gênent pas. S'il y a plus de parts que nécessaire, celles qui sont abîmées
@@ -47,7 +49,9 @@ Gardez une copie de ce dépôt avec vos parts : il faut cet outil, ou le format 
 2. La clé est partagée par [shamir-secret-sharing](https://github.com/privy-io/shamir-secret-sharing)
    0.0.4, de Privy : un polynôme aléatoire de degré *k* − 1 par octet, sur GF(2⁸) modulo
    x⁸ + x⁴ + x³ + x + 1. La part numéro *x* (aléatoire, de 1 à 255) contient les valeurs en *x*.
-3. Une part s'écrit `shamir1.<k>.<x>.<base64url(valeurs (32 octets) ‖ texte chiffré ‖ tag GCM (16 octets))>`.
+3. Une part s'écrit `shamir1.<k>.<x>.<base64url(valeurs (32 octets) ‖ texte chiffré ‖ tag GCM (16 octets))>.<contrôle>`.
+   Le contrôle est formé des 6 premiers caractères du SHA-256, en base64url, de tout ce qui précède
+   son point. Il désigne une part mal recopiée ; les premières parts créées n'en ont pas.
 
 À la création, toutes les parts sont relues avant d'être affichées. À la reconstitution, GCM valide le
 résultat : si une part est fausse ou abîmée, la page essaie sans elle, et affiche une erreur s'il n'en

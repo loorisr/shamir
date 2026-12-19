@@ -39,7 +39,9 @@ function toggleQr(item, button, share, number) {
   if (image) {
     image.hidden = !image.hidden;
   } else {
-    const qr = qrcode(0, 'M'); // 0 : plus petite taille possible
+    // 0 : plus petite taille possible. Q résiste mieux aux taches que M, et mieux que H, plus dense
+    // (mesuré avec ZXing et jsQR). Au-delà de 482 caractères, Q deviendrait difficile à scanner.
+    const qr = qrcode(0, share.length <= 482 ? 'Q' : 'M');
     try {
       qr.addData(share);
       qr.make();

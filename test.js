@@ -4,11 +4,14 @@ const { split, combine } = require('./shamir.js');
 const qrcode = require('./vendor/qrcode-generator.js');
 
 const recover = async text => (await combine(text)).secret;
-// Change le caractère `i` du corps d'une part (0 à 41 : morceau de clé ; ensuite : texte chiffré)
-const damage = (share, i) => {
-  const at = share.lastIndexOf('.') + 1 + i;
-  return share.slice(0, at) + (share[at] === 'A' ? 'B' : 'A') + share.slice(at + 1);
+// Change un caractère d'une part : champ 3 = corps (0 à 41 : morceau de clé ; ensuite : texte chiffré), 4 = somme de contrôle
+const damage = (share, i, field = 3) => {
+  const parts = share.split('.');
+  parts[field] = parts[field].slice(0, i) + (parts[field][i] === 'A' ? 'B' : 'A') + parts[field].slice(i + 1);
+  return parts.join('.');
 };
+const withoutChecksum = share => share.slice(0, share.lastIndexOf('.'));
+const number = share => Number(share.split('.')[2]);
 
 test('les parts créées avant le passage à la bibliothèque de Privy restent lisibles', async () => {
   assert.equal(await recover(`
@@ -56,7 +59,7 @@ test('entrées invalides', async () => {
   await assert.rejects(combine('bonjour'), /Aucune/);
   await assert.rejects(combine(`${a}\n${a}`), /manque 1/);
   await assert.rejects(combine(`${a}\n${other}`), /même partage/);
-  await assert.rejects(combine(`${a}\n${b.slice(0, -1)}`), /abîmée ou incomplète/);
+  await assert.rejects(combine(`${a}\n${b.slice(0, -10)}`), /abîmée ou incomplète/);
   await assert.rejects(combine(`${a}\n${damage(b, 0)}`), /Déchiffrement/);
 });
 
@@ -73,19 +76,36 @@ test('les parts sont retrouvées dans un texte mis en forme', async () => {
     parts.map(s => `Bonjour,\nvoici ta part : ${wrap(s)}\n\nCordialement\n`).join(''),
     parts.map(s => `Partage de secret : part\n\n${s}\n`).join(''),
   ]) assert.deepEqual(await combine(text), { secret: 'secret', rejected: [] }, text);
+  for (let width = 10; width < 180; width++) {
+    const text = parts.map(s => s.replace(new RegExp(`.{${width}}`, 'g'), '$&\n')).join('\n');
+    assert.deepEqual(await combine(text), { secret: 'secret', rejected: [] }, `largeur ${width}`);
+  }
 });
 
 test('les parts abîmées sont écartées s’il en reste assez', async () => {
   const p = await split('secret', 7, 3);
   const [foreign] = await split('autre', 3, 2);
-  const number = s => Number(s.split('.')[2]);
-  const bad = [damage(p[0], 5), damage(p[1], 100), p[2].slice(0, -3), damage(p[3], 20)];
+  const bad = [damage(p[0], 5), damage(p[1], 100), p[2].slice(0, -10), damage(p[3], 20)];
   assert.deepEqual(await combine([...bad, foreign, ...p.slice(4)].join('\n')),
     { secret: 'secret', rejected: [...p.slice(0, 4), foreign].map(number) });
   // même numéro, contenu différent
   assert.deepEqual(await combine([damage(p[4], 0), ...p.slice(4)].join('\n')), { secret: 'secret', rejected: [number(p[4])] });
   // une de trop abîmée
   await assert.rejects(combine([...bad, ...p.slice(5)].join('\n')), /abîmée/);
+});
+
+test('la somme de contrôle désigne la part abîmée sans jamais bloquer une part bonne', async () => {
+  const p = await split('secret', 10, 5);
+  const five = p.slice(0, 5);
+  for (const i of [0, 20, 41, 60, 148])
+    await assert.rejects(combine([damage(p[0], i), ...p.slice(1, 5)].join('\n')), new RegExp(`n° ${number(p[0])}\\.`));
+  // toutes abîmées au même endroit : la liste reste exacte
+  assert.deepEqual(await combine([...five.map(s => damage(s, 4)), ...p.slice(5)].join('\n')),
+    { secret: 'secret', rejected: five.map(number) });
+  // erreur dans la somme seule, ou somme absente (anciennes parts)
+  assert.deepEqual(await combine(five.map(s => damage(s, 2, 4)).join('\n')), { secret: 'secret', rejected: [] });
+  assert.deepEqual(await combine(five.map(withoutChecksum).join('\n')), { secret: 'secret', rejected: [] });
+  assert.deepEqual(await combine([...five.slice(0, 2).map(withoutChecksum), ...five.slice(2)].join('\n')), { secret: 'secret', rejected: [] });
 });
 
 test('une part tient dans un QR code jusqu’à 1 663 octets de secret', async () => {

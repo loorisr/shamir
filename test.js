@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { split, combine, toManual } = require('./shamir.js');
 const qrcode = require('./vendor/qrcode-generator.js');
+const { readFileSync } = require('node:fs');
+const { build } = require('./build.js');
 
 const recover = async text => (await combine(text)).secret;
 // Change un caractère d'une part : champ 3 = corps (0 à 41 : morceau de clé ; ensuite : texte chiffré), 4 = somme de contrôle
@@ -171,4 +173,10 @@ test('format à recopier : la ligne fautive est désignée', async () => {
   const parts = await split('secret', 4, 3);
   const incomplete = (await toManual(parts[0])).replace(/^ 5 .*\n/m, '');
   assert.deepEqual(await combine([incomplete, ...parts.slice(1)].join('\n')), { secret: 'secret', rejected: [number(parts[0])] });
+});
+
+test('autonome.html est à jour et ne dépend d’aucun autre fichier', () => {
+  const page = readFileSync(`${__dirname}/autonome.html`, 'utf8');
+  assert.ok(page === build(), 'lancez « node build.js »');
+  assert.doesNotMatch(page, /<script src=|<link rel="stylesheet"|-src 'self'/);
 });

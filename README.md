@@ -42,6 +42,12 @@ Pour reconstituer, collez les parts à la suite, dans n'importe quel ordre. Le t
 coupées par un e-mail ne gênent pas. S'il y a plus de parts que nécessaire, celles qui sont abîmées
 sont écartées et signalées.
 
+### Sur un autre site
+
+`index.html` a besoin des autres fichiers. Pour n'en copier qu'un, prenez [`autonome.html`](autonome.html) :
+c'est la même page, styles et scripts compris. Vous pouvez le renommer, mais pas modifier ses styles ni ses
+scripts : la CSP les bloquerait. Le site doit être en HTTPS.
+
 ### Pour un secret important
 
 La version en ligne dépend de GitHub et du compte qui la publie. Préférez une copie locale :
@@ -88,6 +94,8 @@ Elle est copiée dans `vendor/` sous licence Apache-2.0, avec une enveloppe pour
 ```shell
 node --test
 ```
+
+Après une modification de la page, `node build.js` régénère `autonome.html`.
 
 ## Licence
 

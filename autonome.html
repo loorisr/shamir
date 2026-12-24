@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <!-- Le code n'envoie rien. Cette règle bloque en plus les requêtes réseau et les formulaires, mais pas
        une redirection : c'est un filet de sécurité, pas une garantie. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yg1E8PD+I7sivq/j5dmRNH97RBkiVW8r/UDnfk89eqA=' 'sha256-SccPE+y3tT+8QS58yj+woyV0V0yIAHOZfP0oYAOL1lA=' 'sha256-aOWSAv6oshvCQD7KFQN/iBnXx9RJEVGgBHReGHe7NwQ=' 'sha256-SU2yJ6DH69K/rQTcAlf0YLD34m6p2xzKCFFqZp0J6Z8='; style-src 'sha256-GN0062d55aK9ZABZM+NJlvUmrThK19L9LfeiILxq8hg='; img-src data:; form-action 'none'; base-uri 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-yg1E8PD+I7sivq/j5dmRNH97RBkiVW8r/UDnfk89eqA=' 'sha256-SccPE+y3tT+8QS58yj+woyV0V0yIAHOZfP0oYAOL1lA=' 'sha256-lOYmhIto2yWjp2Du4HK3kmGjmwcrCBad/hlwlG/PQdc=' 'sha256-EsEns8HW2XgCwvKoST8VtxBVXiKh2w3HHvek555B/P4='; style-src 'sha256-0Z/fR68plippMyRedvjH/QdJKtQ/AsvGXIyO1oVz5tc='; img-src data:; form-action 'none'; base-uri 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>Partage de secret — Shamir</title>
@@ -63,6 +63,8 @@ button:hover:enabled { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .error { margin: 1rem 0 0; color: var(--error); }
 .error:empty { display: none; }
+.hint { margin: 1.25rem 0 0; color: var(--muted); font-size: .9rem; }
+a { color: var(--accent); }
 #summary { margin: 1.25rem 0 .75rem; }
 ol { margin: 0; padding: 0; list-style: none; display: grid; gap: .6rem; }
 li { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .5rem; align-items: center; }
@@ -107,6 +109,7 @@ pre { margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
       <div id="split-result" hidden>
         <p id="summary" role="status"></p>
         <ol id="shares"></ol>
+        <p class="hint">Remettez aussi à chacun une copie de cette page, le fichier autonome.html : il permet de retrouver le secret même si ce site disparaît ou change de propriétaire.</p>
       </div>
     </section>
 
@@ -3072,10 +3075,28 @@ async function parse(text) {
 // Toutes les listes obtenues en retirant `count` éléments
 function* without(list, count, from = 0) {
   if (!count) yield list;
-  else for (let i = from; i <= list.length - count; i++) yield* without(list.toSpliced(i, 1), count - 1, i);
+  else for (let i = from; i <= list.length - count; i++) yield* without(list.filter((_, j) => j !== i), count - 1, i);
 }
 
 const countNumbers = shares => new Set(shares.map(s => s.x)).size;
+
+// Proportion d'octets communs à deux textes chiffrés : proche de 1 pour deux parts d'un même partage,
+// même mal recopiées, et de 1/256 sinon
+function similarity(a, b) {
+  return a.filter((byte, i) => byte === b[i]).length / Math.max(a.length, b.length);
+}
+
+// Range ensemble les parts d'un même partage. La somme de contrôle ne peut pas servir ici : pour faire
+// passer ses fausses parts pour des parts abîmées, un tricheur n'aurait qu'à la fausser.
+function sharings(shares) {
+  const lots = [];
+  for (const share of shares) {
+    const lot = lots.find(([first]) => similarity(first.sealed, share.sealed) >= 0.5);
+    if (lot) lot.push(share);
+    else lots.push([share]);
+  }
+  return lots;
+}
 
 // Renvoie le secret, ou null si ces parts ne permettent pas de le déchiffrer
 async function decrypt(shares) {
@@ -3096,15 +3117,26 @@ async function combine(text) {
   const shares = await parse(text);
   if (!shares.length) throw new Error('Aucune part reconnue : une part commence par « shamir1. » ou, recopiée, par « Part ».');
 
-  // Le plus grand groupe de parts issues d'un même partage
-  const groups = Object.values(Object.groupBy(shares.filter(s => s.intact), s => `${s.k}.${s.sealed}`))
-    .sort((a, b) => b.length - a.length);
-  const group = groups[0] ?? [];
+  // Ne choisit jamais entre plusieurs partages : le détenteur d'une seule part pourrait en fournir
+  // d'autres, créées par lui, pour faire afficher un faux secret
+  const intact = shares.filter(s => s.intact);
+  const lots = sharings(intact);
+  if (lots.length > 1)
+    throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est très abîmée. Celles qui vont ensemble : '
+      + `${lots.map(lot => `n° ${lot.map(s => s.x).join(', ')}`).join(' ; ')}. Vérifiez auprès de chaque personne avant de continuer.`);
+
+  // Le plus grand groupe de parts au texte chiffré identique
+  const groups = new Map();
+  for (const share of intact) {
+    const id = `${share.k}.${share.sealed}`;
+    groups.set(id, [...groups.get(id) ?? [], share]);
+  }
+  const group = Array.from(groups.values()).sort((a, b) => b.length - a.length)[0] ?? [];
   const damaged = shares.filter(s => !s.intact || s.suspect).map(s => s.label);
   const found = countNumbers(group);
   if (!found || found < group[0].k) {
     if (damaged.length) throw new Error(`Part abîmée ou incomplète : n° ${damaged.join(', ')}.`);
-    if (groups.length > 1) throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est abîmée.');
+    if (groups.size > 1) throw new Error('L’une de ces parts est abîmée.');
     throw new Error(`Il manque ${group[0].k - found} part(s) : ${found} fournie(s), ${group[0].k} nécessaires.`);
   }
 
@@ -3158,9 +3190,13 @@ Cette part est un morceau d'un secret. Seule, elle ne permet pas de le retrouver
 il faut réunir ${k} parts différentes du même partage.
 Gardez-la en lieu sûr et ne la publiez pas.
 
-Pour retrouver le secret, collez les ${k} parts dans « Reconstituer » sur cette page :
-https://loorisr.github.io/shamir/
-Page utilisable hors ligne, code et format des parts : https://github.com/loorisr/shamir
+Pour retrouver le secret, ouvrez le fichier autonome.html remis avec cette part, si possible
+sans connexion internet, et collez les ${k} parts dans « Reconstituer ».
+
+Si vous ne l'avez pas, demandez-le aux autres détenteurs. Il vient de ce dépôt, où le format des
+parts est aussi décrit : https://github.com/loorisr/shamir
+Avec le temps, cette adresse peut changer de propriétaire : ne collez jamais vos parts dans une
+page en ligne sans l'avoir fait vérifier.
 
 ${share}
 `;
@@ -3267,7 +3303,7 @@ bind('combine', async () => {
   const { secret, rejected } = await combine($('parts').value);
   $('recovered').textContent = secret;
   $('rejected').textContent = rejected.length
-    ? `Part(s) ignorée(s), car abîmée(s) ou issue(s) d’un autre partage : n° ${rejected.join(', ')}.`
+    ? `Part(s) ignorée(s), car abîmée(s) : n° ${rejected.join(', ')}.`
     : '';
 });
 $('copy-secret').onclick = event => copy(event.target, $('recovered').textContent);

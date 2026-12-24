@@ -2,7 +2,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { split, combine, toManual } = require('./shamir.js');
 const qrcode = require('./vendor/qrcode-generator.js');
-const { readFileSync } = require('node:fs');
+const { readFileSync, writeFileSync, mkdtempSync, rmSync } = require('node:fs');
+const { spawnSync } = require('node:child_process');
+const { tmpdir } = require('node:os');
 const { build } = require('./build.js');
 
 const recover = async text => (await combine(text)).secret;
@@ -89,14 +91,57 @@ test('les parts sont retrouvées dans un texte mis en forme', async () => {
 
 test('les parts abîmées sont écartées s’il en reste assez', async () => {
   const p = await split('secret', 7, 3);
-  const [foreign] = await split('autre', 3, 2);
   const bad = [damage(p[0], 5), damage(p[1], 100), p[2].slice(0, -10), damage(p[3], 20)];
-  assert.deepEqual(await combine([...bad, foreign, ...p.slice(4)].join('\n')),
-    { secret: 'secret', rejected: [...p.slice(0, 4), foreign].map(number) });
+  assert.deepEqual(await combine([...bad, ...p.slice(4)].join('\n')),
+    { secret: 'secret', rejected: p.slice(0, 4).map(number) });
+  // texte chiffré très abîmé, mais encore reconnaissable
+  const typos = [45, 58, 71, 84, 97, 110, 123, 136, 140, 148].reduce((share, i) => damage(share, i), p[0]);
+  assert.deepEqual(await combine([typos, ...p.slice(4)].join('\n')), { secret: 'secret', rejected: [number(p[0])] });
   // même numéro, contenu différent
   assert.deepEqual(await combine([damage(p[4], 0), ...p.slice(4)].join('\n')), { secret: 'secret', rejected: [number(p[4])] });
   // une de trop abîmée
   await assert.rejects(combine([...bad, ...p.slice(5)].join('\n')), /abîmée/);
+});
+
+test('des parts étrangères ne font jamais afficher un autre secret', async () => {
+  const real = await split('vrai secret', 4, 2);
+  const fake = await split('faux secret', 4, 2);
+  const wrongSum = s => damage(s, 0, 4); // pour se faire passer pour une part abîmée
+  for (const [reals, fakes] of [[1, 1], [1, 2], [2, 1], [2, 2], [2, 3], [3, 2]]) {
+    const a = real.slice(0, reals), b = fake.slice(0, fakes);
+    for (const other of [b, b.map(wrongSum), b.map(withoutChecksum), await Promise.all(b.map(toManual))])
+      for (const list of [[...a, ...other], [...other, ...a]])
+        await assert.rejects(combine(list.join('\n')), error => /même partage/.test(error.message)
+          && error.message.includes(`n° ${a.map(number).join(', ')}`) && error.message.includes(`n° ${b.map(number).join(', ')}`));
+  }
+  // secrets de longueurs différentes, ou plus de deux partages
+  await assert.rejects(combine([real[0], ...(await split('a'.repeat(500), 2, 2))].join('\n')), /même partage/);
+  await assert.rejects(combine([real[0], fake[0], (await split('x', 2, 2))[0]].join('\n')), /même partage/);
+  // bon texte chiffré mais morceau de clé falsifié : aucun secret, sauf s'il reste assez de vraies parts
+  const { createHash } = require('node:crypto');
+  const [, k, x, body] = real[1].split('.');
+  const forged = `shamir1.${k}.${x}.${'A'.repeat(42)}${body.slice(42)}`;
+  const signed = `${forged}.${createHash('sha256').update(forged).digest('base64url').slice(0, 6)}`;
+  await assert.rejects(combine([real[0], signed].join('\n')), /Déchiffrement/);
+  assert.deepEqual(await combine([real[0], signed, real[2]].join('\n')), { secret: 'vrai secret', rejected: [number(real[1])] });
+});
+
+test('fonctionne sans les fonctions JavaScript apparues en 2023', async t => {
+  const { groupBy } = Object, { toSpliced } = Array.prototype;
+  t.after(() => { Object.groupBy = groupBy; Array.prototype.toSpliced = toSpliced; });
+  delete Object.groupBy;
+  delete Array.prototype.toSpliced;
+  const [a, b, c] = await split('secret', 3, 2);
+  assert.deepEqual(await combine([damage(a, 0), b, c].join('\n')), { secret: 'secret', rejected: [number(a)] });
+});
+
+test('le fichier d’une part se colle en entier et ne propose pas de coller les parts en ligne', async () => {
+  const code = readFileSync(`${__dirname}/app.js`, 'utf8').match(/^function shareFile[\s\S]*?^}$/m)[0];
+  const shareFile = new Function(`${code} return shareFile;`)();
+  const files = (await split('secret', 3, 2)).map(share => shareFile(share, 2, number(share)));
+  assert.deepEqual(await combine(files.join('\n')), { secret: 'secret', rejected: [] });
+  assert.match(files[0], /autonome\.html/);
+  assert.doesNotMatch(files[0], /github\.io/);
 });
 
 test('la somme de contrôle désigne la part abîmée sans jamais bloquer une part bonne', async () => {
@@ -178,5 +223,34 @@ test('format à recopier : la ligne fautive est désignée', async () => {
 test('autonome.html est à jour et ne dépend d’aucun autre fichier', () => {
   const page = readFileSync(`${__dirname}/autonome.html`, 'utf8');
   assert.ok(page === build(), 'lancez « node build.js »');
-  assert.doesNotMatch(page, /<script src=|<link rel="stylesheet"|-src 'self'/);
+  assert.doesNotMatch(page, /<script src=|<link rel="stylesheet"|-src 'self'|<a /);
+});
+
+const python = ['python3', 'python'].find(name => spawnSync(name, ['-c', 'import sys; sys.exit(sys.version_info < (3, 8))']).status === 0);
+test('decodeur.py relit les parts sans la page', { skip: !python && 'Python 3.8 ou plus est introuvable' }, async t => {
+  const dir = mkdtempSync(`${tmpdir()}/shamir-`);
+  t.after(() => rmSync(dir, { recursive: true }));
+  const run = (input, ...files) => {
+    const { status, stdout, stderr } = spawnSync(python, ['-I', `${__dirname}/decodeur.py`, ...files], { input, encoding: 'utf8' });
+    return status ? stderr : stdout.replaceAll('\r', '');
+  };
+  const old = 'créé avant Privy 🔑\n';
+  assert.equal(run(fixed.join('\n')), old);
+  assert.equal(run((await Promise.all(fixed.map(toManual))).join('\n')), old);
+  for (const [secret, n, k] of [['a', 2, 2], ['a'.repeat(64), 5, 3], ['é🔑\n\u0080'.repeat(30), 9, 7]]) {
+    const parts = (await split(secret, n, k)).slice(-k);
+    const files = parts.map((part, i) => {
+      writeFileSync(`${dir}/${i}.txt`, `Partage de secret : part n° ${number(part)}\n\n${part}\n`);
+      return `${dir}/${i}.txt`;
+    });
+    assert.equal(run('', ...files), `${secret}\n`);
+    assert.equal(run([await toManual(parts[0]), ...parts].join('\n')), `${secret}\n`); // une part sous deux formes
+  }
+  const [a, b, c] = await split('secret', 3, 2), [foreign] = await split('autre', 3, 2);
+  assert.match(run('bonjour'), /aucune part/);
+  assert.match(run(a), /manque 1/);
+  assert.match(run(`${a}\n${damage(b, 0)}`), new RegExp(`n° ${number(b)} est abîmée`));
+  assert.match(run(`${a}\n${withoutChecksum(damage(b, 0))}`), /déchiffrement impossible/);
+  assert.match(run([a, b, c, foreign].join('\n')), /même partage/);
+  assert.match(run(`${a}\n${(await toManual(b)).replace(/^ 4 .*$/m, ' 4 0000')}`), /lignes 4\./);
 });

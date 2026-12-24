@@ -145,10 +145,28 @@ async function parse(text) {
 // Toutes les listes obtenues en retirant `count` éléments
 function* without(list, count, from = 0) {
   if (!count) yield list;
-  else for (let i = from; i <= list.length - count; i++) yield* without(list.toSpliced(i, 1), count - 1, i);
+  else for (let i = from; i <= list.length - count; i++) yield* without(list.filter((_, j) => j !== i), count - 1, i);
 }
 
 const countNumbers = shares => new Set(shares.map(s => s.x)).size;
+
+// Proportion d'octets communs à deux textes chiffrés : proche de 1 pour deux parts d'un même partage,
+// même mal recopiées, et de 1/256 sinon
+function similarity(a, b) {
+  return a.filter((byte, i) => byte === b[i]).length / Math.max(a.length, b.length);
+}
+
+// Range ensemble les parts d'un même partage. La somme de contrôle ne peut pas servir ici : pour faire
+// passer ses fausses parts pour des parts abîmées, un tricheur n'aurait qu'à la fausser.
+function sharings(shares) {
+  const lots = [];
+  for (const share of shares) {
+    const lot = lots.find(([first]) => similarity(first.sealed, share.sealed) >= 0.5);
+    if (lot) lot.push(share);
+    else lots.push([share]);
+  }
+  return lots;
+}
 
 // Renvoie le secret, ou null si ces parts ne permettent pas de le déchiffrer
 async function decrypt(shares) {
@@ -169,15 +187,26 @@ async function combine(text) {
   const shares = await parse(text);
   if (!shares.length) throw new Error('Aucune part reconnue : une part commence par « shamir1. » ou, recopiée, par « Part ».');
 
-  // Le plus grand groupe de parts issues d'un même partage
-  const groups = Object.values(Object.groupBy(shares.filter(s => s.intact), s => `${s.k}.${s.sealed}`))
-    .sort((a, b) => b.length - a.length);
-  const group = groups[0] ?? [];
+  // Ne choisit jamais entre plusieurs partages : le détenteur d'une seule part pourrait en fournir
+  // d'autres, créées par lui, pour faire afficher un faux secret
+  const intact = shares.filter(s => s.intact);
+  const lots = sharings(intact);
+  if (lots.length > 1)
+    throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est très abîmée. Celles qui vont ensemble : '
+      + `${lots.map(lot => `n° ${lot.map(s => s.x).join(', ')}`).join(' ; ')}. Vérifiez auprès de chaque personne avant de continuer.`);
+
+  // Le plus grand groupe de parts au texte chiffré identique
+  const groups = new Map();
+  for (const share of intact) {
+    const id = `${share.k}.${share.sealed}`;
+    groups.set(id, [...groups.get(id) ?? [], share]);
+  }
+  const group = Array.from(groups.values()).sort((a, b) => b.length - a.length)[0] ?? [];
   const damaged = shares.filter(s => !s.intact || s.suspect).map(s => s.label);
   const found = countNumbers(group);
   if (!found || found < group[0].k) {
     if (damaged.length) throw new Error(`Part abîmée ou incomplète : n° ${damaged.join(', ')}.`);
-    if (groups.length > 1) throw new Error('Ces parts ne viennent pas toutes du même partage, ou l’une est abîmée.');
+    if (groups.size > 1) throw new Error('L’une de ces parts est abîmée.');
     throw new Error(`Il manque ${group[0].k - found} part(s) : ${found} fournie(s), ${group[0].k} nécessaires.`);
   }
 

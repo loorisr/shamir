@@ -18,6 +18,8 @@ function build() {
     .replace('<link rel="stylesheet" href="style.css">', () => inline('style', read('style.css')))
     .replace(/<script src="(.+?)"><\/script>/g, (_, src) =>
       inline('script', (src === 'vendor/shamir-secret-sharing.js' ? license : '') + read(src)))
+    // Cette page est déjà le fichier autonome, peut-être sous un autre nom : pas de lien vers elle-même
+    .replace(/<a href="autonome.html".*?>(.*?)<\/a>/, 'une copie de cette page, $1')
     // La CSP n'autorise que ces blocs, par leur empreinte
     .replace("script-src 'self'; style-src 'self'", () =>
       `script-src ${hashes.script.join(' ')}; style-src ${hashes.style.join(' ')}`);

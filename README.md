@@ -42,6 +42,10 @@ Pour reconstituer, collez les parts à la suite, dans n'importe quel ordre. Le t
 coupées par un e-mail ne gênent pas. S'il y a plus de parts que nécessaire, celles qui sont abîmées
 sont écartées et signalées.
 
+Si des parts viennent de partages différents, la page s'arrête et indique lesquelles vont ensemble. Elle ne
+choisit pas : une personne qui détient une seule part pourrait en fournir d'autres, créées par elle, pour
+faire afficher un faux secret.
+
 ### Sur un autre site
 
 `index.html` a besoin des autres fichiers. Pour n'en copier qu'un, prenez [`autonome.html`](autonome.html) :
@@ -57,7 +61,20 @@ La version en ligne dépend de GitHub et du compte qui la publie. Préférez une
 3. vérifiez que les parts redonnent bien le secret avant de supprimer l'original ;
 4. fermez la fenêtre et videz le presse-papiers.
 
-Gardez une copie de ce dépôt avec vos parts : il faut cet outil, ou le format ci-dessous, pour les relire.
+Remettez [`autonome.html`](autonome.html) à chaque personne avec sa part, pour qu'elle n'ait pas besoin du
+site : si un compte GitHub est supprimé, quelqu'un d'autre peut reprendre son nom et publier une fausse page
+à la même adresse.
+
+### Sans navigateur
+
+[`decodeur.py`](decodeur.py) retrouve le secret avec Python 3.8 ou plus, sans rien installer d'autre :
+
+```shell
+python3 decodeur.py part-12.txt part-34.txt part-56.txt
+```
+
+Il lit les fichiers téléchargés et le format à recopier. Il est indépendant du code de la page, et plus strict :
+une seule part abîmée ou étrangère l'arrête.
 
 ## Fonctionnement
 
@@ -74,7 +91,10 @@ Le format à recopier contient les mêmes octets en base32 de Crockford, par lig
 de 2 caractères de contrôle : les 10 premiers bits du SHA-256 de
 `shamir1.<k>.<x>.<nombre de lignes>.<numéro de ligne>.<les 20 caractères>`.
 
-À la création, toutes les parts sont relues avant d'être affichées. À la reconstitution, GCM valide le
+À la création, toutes les parts sont relues avant d'être affichées. À la reconstitution, la page compare
+d'abord les textes chiffrés, identiques dans toutes les parts d'un même partage : si deux parts ont moins de
+la moitié de leurs octets en commun, elle s'arrête. La somme de contrôle ne suffirait pas, car on peut la
+fausser exprès pour faire passer une part étrangère pour une part abîmée. Ensuite, GCM valide le
 résultat : si une part est fausse ou abîmée, la page essaie sans elle, et affiche une erreur s'il n'en
 reste pas assez. Une part révèle *k*, son numéro et la taille du secret arrondie à 64 octets.
 
@@ -87,7 +107,8 @@ Selon ses auteurs, la bibliothèque de Privy a été auditée par
 [Cure53](https://cure53.de/audit-report_privy-sss-library.pdf) et
 [Zellic](https://github.com/Zellic/publications/blob/master/Privy_Shamir_Secret_Sharing_-_Zellic_Audit_Report.pdf).
 Elle est copiée dans `vendor/` sous licence Apache-2.0, avec une enveloppe pour le chargement par
-`<script>`. Le reste (chiffrement, format des parts, page) n'a pas été audité.
+`<script>`. Le reste (chiffrement, format des parts, page, décodeur Python) n'a pas été audité par un
+professionnel.
 
 ## Tests
 

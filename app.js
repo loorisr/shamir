@@ -26,9 +26,13 @@ Cette part est un morceau d'un secret. Seule, elle ne permet pas de le retrouver
 il faut réunir ${k} parts différentes du même partage.
 Gardez-la en lieu sûr et ne la publiez pas.
 
-Pour retrouver le secret, collez les ${k} parts dans « Reconstituer » sur cette page :
-https://loorisr.github.io/shamir/
-Page utilisable hors ligne, code et format des parts : https://github.com/loorisr/shamir
+Pour retrouver le secret, ouvrez le fichier autonome.html remis avec cette part, si possible
+sans connexion internet, et collez les ${k} parts dans « Reconstituer ».
+
+Si vous ne l'avez pas, demandez-le aux autres détenteurs. Il vient de ce dépôt, où le format des
+parts est aussi décrit : https://github.com/loorisr/shamir
+Avec le temps, cette adresse peut changer de propriétaire : ne collez jamais vos parts dans une
+page en ligne sans l'avoir fait vérifier.
 
 ${share}
 `;
@@ -135,7 +139,7 @@ bind('combine', async () => {
   const { secret, rejected } = await combine($('parts').value);
   $('recovered').textContent = secret;
   $('rejected').textContent = rejected.length
-    ? `Part(s) ignorée(s), car abîmée(s) ou issue(s) d’un autre partage : n° ${rejected.join(', ')}.`
+    ? `Part(s) ignorée(s), car abîmée(s) : n° ${rejected.join(', ')}.`
     : '';
 });
 $('copy-secret').onclick = event => copy(event.target, $('recovered').textContent);
